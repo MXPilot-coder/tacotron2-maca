@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "project": "tacotron2",
+  "source": {
+    "repository_url": "https://github.com/NVIDIA/tacotron2",
+    "commit": "185cd24e046cc1304b4f8e564734d2498c6e2e6f",
+    "license": "BSD-3-Clause"
+  },
+  "archive_sha256": "00b2d4a93314127beb3d0680958c4fd27d42af9097879c11e1d4589bc3abdbd1",
+  "after": {
+    "stock": {
+      "layers.py": "323c7a35f70e1fbaa32ecf10b9284d81220e5957b77258232b8914d1c0a0dd69",
+      "utils.py": "2d277da9df49b5149cd967bb788a4b342f2b0bcf4e74e9f7a0d7d603e54feb19",
+      "model.py": "f6e871f01f1c54f051c07d242f511511d649f11c3985ad38c0f56f7c4fd14d6b"
+    },
+    "candidate": {
+      "layers.py": "fd93e25b23dd831c63273dd1900ea191f02a5c72a72c630aa11cb35681239a1f",
+      "utils.py": "d13d37ef96650fe49ced0931dd19090ddb496a94134ae6ab221602f4ef68b0e5",
+      "model.py": "047afbf4c608e31a7a3e7983427f140fd3111368d9fc75d3bfb63c4e0428a623"
+    }
+  },
+  "frames": {},
+  "evaluator": "evaluate.py",
+  "result": "results.json",
+  "command": "python3 -IB evaluate.py --run --archive upstream.tar.gz",
+  "entry": "verify.py",
+  "marker": "ACCEPTANCE_CHECKS_OK",
+  "fixtures": [
+    {
+      "type": "seeded_python",
+      "path": "tests/case.py",
+      "sha256": "fc37aaacf9db5efc6ceac318c595cdd0d02b3fffcedd6359a1a4d459c14ea1f9"
+    }
+  ],
+  "cases": [
+    {
+      "id": "stock",
+      "variant": "stock",
+      "driver": "paired",
+      "seed": 231219,
+      "expected_rc": 1,
+      "required": true,
+      "zh": "核对原版阻塞",
+      "en": "Confirm the original baseline failure",
+      "failure_contains": [
+        "ModuleNotFoundError: No module named 'librosa'"
+      ],
+      "reject": [],
+      "require_over": false
+    },
+    {
+      "id": "patched",
+      "variant": "candidate",
+      "driver": "paired",
+      "seed": 231219,
+      "expected_rc": 0,
+      "required": true,
+      "zh": "核对设备输出、CPU 参考和退出状态",
+      "en": "Check device output, CPU reference and exit status",
+      "failure_contains": [],
+      "reject": [],
+      "require_over": false
+    }
+  ]
+}

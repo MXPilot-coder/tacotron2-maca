@@ -1,0 +1,234 @@
+--- a/layers.py
++++ b/layers.py
+@@ -1,8 +1,4 @@
+ import torch
+-from librosa.filters import mel as librosa_mel_fn
+-from audio_processing import dynamic_range_compression
+-from audio_processing import dynamic_range_decompression
+-from stft import STFT
+ 
+ 
+ class LinearNorm(torch.nn.Module):
+@@ -43,6 +39,8 @@
+     def __init__(self, filter_length=1024, hop_length=256, win_length=1024,
+                  n_mel_channels=80, sampling_rate=22050, mel_fmin=0.0,
+                  mel_fmax=8000.0):
++        from librosa.filters import mel as librosa_mel_fn
++        from stft import STFT
+         super(TacotronSTFT, self).__init__()
+         self.n_mel_channels = n_mel_channels
+         self.sampling_rate = sampling_rate
+@@ -53,10 +51,12 @@
+         self.register_buffer('mel_basis', mel_basis)
+ 
+     def spectral_normalize(self, magnitudes):
++        from audio_processing import dynamic_range_compression
+         output = dynamic_range_compression(magnitudes)
+         return output
+ 
+     def spectral_de_normalize(self, magnitudes):
++        from audio_processing import dynamic_range_decompression
+         output = dynamic_range_decompression(magnitudes)
+         return output
+ 
+--- a/utils.py
++++ b/utils.py
+@@ -1,16 +1,16 @@
+ import numpy as np
+-from scipy.io.wavfile import read
+ import torch
+ 
+ 
+-def get_mask_from_lengths(lengths):
+-    max_len = torch.max(lengths).item()
+-    ids = torch.arange(0, max_len, out=torch.cuda.LongTensor(max_len))
+-    mask = (ids < lengths.unsqueeze(1)).bool()
+-    return mask
++def get_mask_from_lengths(lengths, max_len=None):
++    if max_len is None:
++        max_len = torch.max(lengths).item()
++    ids = torch.arange(max_len, device=lengths.device, dtype=torch.long)
++    return ids < lengths.unsqueeze(1)
+ 
+ 
+ def load_wav_to_torch(full_path):
++    from scipy.io.wavfile import read
+     sampling_rate, data = read(full_path)
+     return torch.FloatTensor(data.astype(np.float32)), sampling_rate
+ 
+--- a/model.py
++++ b/model.py
+@@ -94,9 +94,9 @@
+             [LinearNorm(in_size, out_size, bias=False)
+              for (in_size, out_size) in zip(in_sizes, sizes)])
+ 
+-    def forward(self, x):
++    def forward(self, x, dropout=0.5):
+         for linear in self.layers:
+-            x = F.dropout(F.relu(linear(x)), p=0.5, training=True)
++            x = F.dropout(F.relu(linear(x)), p=dropout, training=True)
+         return x
+ 
+ 
+@@ -138,11 +138,18 @@
+                 nn.BatchNorm1d(hparams.n_mel_channels))
+             )
+ 
+-    def forward(self, x):
+-        for i in range(len(self.convolutions) - 1):
+-            x = F.dropout(torch.tanh(self.convolutions[i](x)), 0.5, self.training)
+-        x = F.dropout(self.convolutions[-1](x), 0.5, self.training)
+-
++    def forward(self, x, lengths=None):
++        mask = None
++        if lengths is not None:
++            mask = ~get_mask_from_lengths(lengths, x.size(2)).unsqueeze(1)
++            x = x.masked_fill(mask, 0.0)
++        for i, conv in enumerate(self.convolutions):
++            x = conv(x)
++            if i + 1 < len(self.convolutions):
++                x = torch.tanh(x)
++            x = F.dropout(x, 0.5, self.training)
++            if mask is not None:
++                x = x.masked_fill(mask, 0.0)
+         return x
+ 
+ 
+@@ -189,21 +196,35 @@
+ 
+         return outputs
+ 
+-    def inference(self, x):
++    def inference(self, x, input_lengths=None):
++        width = x.size(2)
++        mask = None
++        if input_lengths is not None:
++            mask = ~get_mask_from_lengths(input_lengths, width).unsqueeze(1)
++            x = x.masked_fill(mask, 0.0)
+         for conv in self.convolutions:
+             x = F.dropout(F.relu(conv(x)), 0.5, self.training)
++            if mask is not None:
++                x = x.masked_fill(mask, 0.0)
+ 
+         x = x.transpose(1, 2)
+-
++        if input_lengths is not None:
++            # PackedSequence requires host length metadata. Features stay on device.
++            x = nn.utils.rnn.pack_padded_sequence(
++                x, input_lengths.cpu(), batch_first=True, enforce_sorted=False)
+         self.lstm.flatten_parameters()
+         outputs, _ = self.lstm(x)
+-
++        if input_lengths is not None:
++            outputs, _ = nn.utils.rnn.pad_packed_sequence(
++                outputs, batch_first=True, total_length=width)
+         return outputs
+ 
+ 
+ class Decoder(nn.Module):
+     def __init__(self, hparams):
+         super(Decoder, self).__init__()
++        self.inference_prenet_dropout = getattr(
++            hparams, 'inference_prenet_dropout', 0.5)
+         self.n_mel_channels = hparams.n_mel_channels
+         self.n_frames_per_step = hparams.n_frames_per_step
+         self.encoder_embedding_dim = hparams.encoder_embedding_dim
+@@ -415,43 +436,35 @@
+ 
+         return mel_outputs, gate_outputs, alignments
+ 
+-    def inference(self, memory):
+-        """ Decoder inference
+-        PARAMS
+-        ------
+-        memory: Encoder outputs
+-
+-        RETURNS
+-        -------
+-        mel_outputs: mel outputs from the decoder
+-        gate_outputs: gate outputs from the decoder
+-        alignments: sequence of attention weights from the decoder
+-        """
++    def inference(self, memory, memory_lengths=None, return_lengths=False):
++        """Decode a batch, including the first frame that crosses the gate."""
+         decoder_input = self.get_go_frame(memory)
+-
+-        self.initialize_decoder_states(memory, mask=None)
+-
++        mask = None
++        if memory_lengths is not None:
++            mask = ~get_mask_from_lengths(memory_lengths, memory.size(1))
++        self.initialize_decoder_states(memory, mask=mask)
++        active = torch.ones(memory.size(0), device=memory.device, dtype=torch.bool)
++        lengths = torch.zeros_like(active, dtype=torch.long)
+         mel_outputs, gate_outputs, alignments = [], [], []
+-        while True:
+-            decoder_input = self.prenet(decoder_input)
++        for _ in range(self.max_decoder_steps):
++            decoder_input = self.prenet(decoder_input, self.inference_prenet_dropout)
+             mel_output, gate_output, alignment = self.decode(decoder_input)
+-
+-            mel_outputs += [mel_output.squeeze(1)]
+-            gate_outputs += [gate_output]
+-            alignments += [alignment]
+-
+-            if torch.sigmoid(gate_output.data) > self.gate_threshold:
++            inactive = ~active.unsqueeze(1)
++            mel_output = mel_output.masked_fill(inactive, 0.0)
++            mel_outputs.append(mel_output)
++            gate_outputs.append(gate_output.masked_fill(inactive, 0.0))
++            alignments.append(alignment.masked_fill(inactive, 0.0))
++            lengths = lengths + active.long() * self.n_frames_per_step
++            stopped = torch.sigmoid(gate_output.squeeze(1)) > self.gate_threshold
++            active = active & ~stopped
++            if not active.any():
+                 break
+-            elif len(mel_outputs) == self.max_decoder_steps:
+-                print("Warning! Reached max decoder steps")
+-                break
+-
+             decoder_input = mel_output
+ 
+-        mel_outputs, gate_outputs, alignments = self.parse_decoder_outputs(
+-            mel_outputs, gate_outputs, alignments)
+-
+-        return mel_outputs, gate_outputs, alignments
++        outputs = self.parse_decoder_outputs(mel_outputs, gate_outputs, alignments)
++        if return_lengths:
++            return outputs + (lengths,)
++        return outputs
+ 
+ 
+ class Tacotron2(nn.Module):
+@@ -514,16 +527,22 @@
+             [mel_outputs, mel_outputs_postnet, gate_outputs, alignments],
+             output_lengths)
+ 
+-    def inference(self, inputs):
++    def inference(self, inputs, input_lengths=None):
++        """Synthesize padded text IDs and optionally report valid Mel lengths."""
++        report_lengths = input_lengths is not None or inputs.size(0) > 1
++        if input_lengths is not None:
++            if input_lengths.shape != (inputs.size(0),):
++                raise ValueError('Expected one input length per sample')
++            input_lengths = input_lengths.to(device=inputs.device, dtype=torch.long)
++            if ((input_lengths <= 0) | (input_lengths > inputs.size(1))).any():
++                raise ValueError('Input lengths must be within the padded width')
+         embedded_inputs = self.embedding(inputs).transpose(1, 2)
+-        encoder_outputs = self.encoder.inference(embedded_inputs)
+-        mel_outputs, gate_outputs, alignments = self.decoder.inference(
+-            encoder_outputs)
+-
+-        mel_outputs_postnet = self.postnet(mel_outputs)
+-        mel_outputs_postnet = mel_outputs + mel_outputs_postnet
+-
++        encoder_outputs = self.encoder.inference(embedded_inputs, input_lengths)
++        mel_outputs, gate_outputs, alignments, lengths = self.decoder.inference(
++            encoder_outputs, memory_lengths=input_lengths, return_lengths=True)
++        mel_outputs_postnet = mel_outputs + self.postnet(mel_outputs, lengths)
+         outputs = self.parse_output(
+             [mel_outputs, mel_outputs_postnet, gate_outputs, alignments])
+-
++        if report_lengths:
++            outputs.append(lengths)
+         return outputs

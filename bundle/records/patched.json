@@ -1,0 +1,86 @@
+{
+  "id": "patched",
+  "variant": "candidate",
+  "seed": 231219,
+  "rc": 0,
+  "comparisons": [
+    {
+      "count": 5283,
+      "max_abs": 2.220446049250313e-16,
+      "over": 0,
+      "reference": "cf21b6e29903a4ff5bd60df08e5b0c8e79811e3d1de84a7213d24bf98b35f6b4",
+      "actual": "44f7a8f15d10dedd1f58c281dccaa698c648be6d131922f9cf8ae7080547e6d0",
+      "device": "cuda:0",
+      "negative": [
+        true,
+        true,
+        true
+      ],
+      "seed": 1903,
+      "shape": [
+        5283
+      ]
+    },
+    {
+      "count": 5283,
+      "max_abs": 1.6653345369377348e-16,
+      "over": 0,
+      "reference": "38d91cd5e85c541f2d98bb1d2067a5c293ce90b809f1bc0f33f717ab6ea9bc58",
+      "actual": "ac027d8e5772afd62fb3ae3bcac2d8e9ab7ea53562796ddafbe7d71e45d9885a",
+      "device": "cuda:0",
+      "negative": [
+        true,
+        true,
+        true
+      ],
+      "seed": 7107,
+      "shape": [
+        5283
+      ]
+    },
+    {
+      "count": 5283,
+      "max_abs": 4.440892098500626e-16,
+      "over": 0,
+      "reference": "11d9a919136a11e99c802a82b390c067a22da8ae16149e08e80679d62a7c2d01",
+      "actual": "3f1cfcaca1935a58933fba889a7c171282a4cd2f7368ac9357ccadd195c255a1",
+      "device": "cuda:0",
+      "negative": [
+        true,
+        true,
+        true
+      ],
+      "seed": 231219,
+      "shape": [
+        5283
+      ]
+    },
+    {
+      "count": 5283,
+      "max_abs": 2.220446049250313e-16,
+      "over": 0,
+      "reference": "a23a350b509f0bf6d167f53913e52e67f46826d5063172833407cf2c47b1e67a",
+      "actual": "318a39f872da70e8198f01ac3834dcf1e73cc9fda12c3d86da06403d8dd9e8cf",
+      "device": "cuda:0",
+      "negative": [
+        true,
+        true,
+        true
+      ],
+      "seed": 231290,
+      "shape": [
+        5283
+      ]
+    }
+  ],
+  "original_log_sha256": "247b727b7214d541bf0ca3473a1ecaebd1f50189e422a4a61e783faa139e3162",
+  "original_receipt_sha256": "1c56f6c8e09813f29d5491c7a9c53289bbe2d2563b23f92b356bc3b150e7714c",
+  "seeds": [
+    1903,
+    7107,
+    231219,
+    231290
+  ],
+  "start": "2026-12-22T05:48:41+00:00",
+  "end": "2026-12-22T05:49:07+00:00"
+}
